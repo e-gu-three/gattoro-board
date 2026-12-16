@@ -721,8 +721,14 @@
     document.body.classList.add("display-mode");
     $("toolDisplay").textContent = "設定に戻る";
     if (stage.requestFullscreen){
-      var p = stage.requestFullscreen();
-      if (p && p.catch) p.catch(function(){});
+      var p;
+      try { p = stage.requestFullscreen({ navigationUI: "hide" }); }
+      catch (e) { p = stage.requestFullscreen(); }
+      if (p && p.catch) p.catch(function(){
+        try { stage.requestFullscreen(); } catch (e) {}
+      });
+    } else if (stage.webkitRequestFullscreen){
+      stage.webkitRequestFullscreen();
     }
     applyWakeLock();
     requestAnimationFrame(function(){ refresh(); syncUI(); showTools(); });
@@ -733,6 +739,8 @@
     if (document.fullscreenElement && document.exitFullscreen){
       var p = document.exitFullscreen();
       if (p && p.catch) p.catch(function(){});
+    } else if (document.webkitFullscreenElement && document.webkitExitFullscreen){
+      document.webkitExitFullscreen();
     }
     requestAnimationFrame(function(){ refresh(); syncUI(); });
   }
