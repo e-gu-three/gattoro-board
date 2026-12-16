@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="ガットロ" />
+<meta name="theme-color" content="#050505" />
+<link rel="icon" href="data:," />
+<title>電光掲示板</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=M+PLUS+Rounded+1c:wght@800&family=Shippori+Mincho+B1:wght@800&family=Zen+Kaku+Gothic+New:wght@700;900&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  :root{
+    --panel:#16181d; --panel2:#1e2128; --line:#2c303a; --ink:#f2f3f5; --sub:#9aa1ae;
+    --accent:#ffb02e; --accent-ink:#1a1200; --danger:#ff4b3e;
+    --led:#ffb02e; --board:#050505; --dot-gap:12px; --dot-r:4.2px;
+  }
+  html,body{ height:100%; }
+  body{
+    margin:0; background:#0b0c0f; color:var(--ink);
+    font-family:"Zen Kaku Gothic New","Hiragino Kaku Gothic ProN",sans-serif;
+    touch-action:manipulation; overscroll-behavior:none;
+  }
+  button{ font:inherit; color:inherit; background:none; border:none; cursor:pointer; min-height:40px; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+
+  #app{ display:grid; grid-template-rows:minmax(240px,46dvh) 1fr; height:100dvh; }
+  @media (min-width:920px){
+    #app{ grid-template-rows:1fr; grid-template-columns:1fr 392px; }
+  }
+
+  /* ---------- 舞台（掲示板） ---------- */
+  #stage{
+    position:relative; overflow:hidden; background:var(--board);
+    transition:background .12s linear; user-select:none; -webkit-user-select:none;
+  }
+  #rotator{ position:absolute; left:50%; top:50%; }
+  #unlit{
+    position:absolute; inset:0; pointer-events:none;
+    background-image:radial-gradient(circle, rgba(255,255,255,.075) 0 var(--dot-r), transparent calc(var(--dot-r) + .6px));
+    background-size:var(--dot-gap) var(--dot-gap);
+    background-position:center;
+  }
+  #textWrap{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    pointer-events:none;
+  }
+  #textWrap.dotted{
+    -webkit-mask-image:radial-gradient(circle, #000 0 var(--dot-r), transparent calc(var(--dot-r) + .6px));
+    -webkit-mask-size:var(--dot-gap) var(--dot-gap);
+    -webkit-mask-position:center;
+    mask-image:radial-gradient(circle, #000 0 var(--dot-r), transparent calc(var(--dot-r) + .6px));
+    mask-size:var(--dot-gap) var(--dot-gap);
+    mask-position:center;
+  }
+  #textInner{
+    color:var(--led); text-align:center; font-weight:900; line-height:1.25;
+    white-space:pre-wrap; word-break:break-all; max-width:96%;
+    will-change:transform,opacity;
+  }
+  #textInner.nowrap{ white-space:nowrap; max-width:none; word-break:normal; }
+  #textInner.vertical{ writing-mode:vertical-rl; max-height:96%; max-width:none; }
+  #textInner .ch{ display:inline; }
+
+  .stage-tools{
+    position:absolute; right:12px; bottom:12px; display:flex; gap:8px; z-index:5;
+    transition:opacity .25s;
+  }
+  .stage-tools button{
+    min-height:44px; padding:0 16px; border-radius:999px; font-weight:700; font-size:14px;
+    background:rgba(20,22,28,.82); border:1px solid rgba(255,255,255,.22); color:#fff;
+    backdrop-filter:blur(6px);
+  }
+  .stage-tools button.primary{ background:var(--accent); color:var(--accent-ink); border-color:transparent; }
+  body.display-mode .stage-tools{ opacity:0; pointer-events:none; }
+  body.display-mode.show-tools .stage-tools{ opacity:1; pointer-events:auto; }
+  body.display-mode #app{ grid-template-rows:1fr; grid-template-columns:1fr; }
+  body.display-mode #panel{ display:none; }
+  body.display-mode #stage{ height:100dvh; }
+
+  /* ---------- 設定パネル ---------- */
+  #panel{
+    background:var(--panel); overflow-y:auto; -webkit-overflow-scrolling:touch;
+    padding:16px 16px calc(28px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
+    border-top:1px solid var(--line);
+  }
+  @media (min-width:920px){ #panel{ border-top:none; border-left:1px solid var(--line); } }
+  section{ padding:14px 0 16px; border-bottom:1px solid var(--line); }
+  section:first-child{ padding-top:2px; }
+  section:last-child{ border-bottom:none; }
+  h2{ font-size:13px; letter-spacing:.14em; color:var(--sub); margin:0 0 12px; font-weight:700; }
+  label.lbl{ display:block; font-size:13px; color:var(--sub); margin:12px 0 6px; }
+  label.lbl:first-of-type{ margin-top:0; }
+  .val{ color:var(--ink); font-weight:700; float:right; font-variant-numeric:tabular-nums; }
+
+  textarea{
+    width:100%; min-height:76px; resize:vertical; border-radius:12px; padding:12px;
+    background:var(--panel2); border:1px solid var(--line); color:var(--ink);
+    font:inherit; font-size:17px; line-height:1.5;
+  }
+  .seg{ display:flex; flex-wrap:wrap; gap:6px; }
+  .seg button{
+    flex:1 1 auto; padding:0 12px; border-radius:10px; background:var(--panel2);
+    border:1px solid var(--line); font-size:14px; font-weight:700; color:var(--sub);
+    min-height:44px;
+  }
+  .seg button[aria-pressed="true"]{ background:var(--accent); color:var(--accent-ink); border-color:transparent; }
+  .seg button:disabled{ opacity:.35; }
+
+  .row{ display:flex; gap:8px; align-items:center; }
+  .row > *{ flex:1; }
+  .btn{
+    border-radius:10px; background:var(--panel2); border:1px solid var(--line);
+    font-weight:700; font-size:14px; padding:0 14px; min-height:44px;
+  }
+  .btn.primary{ background:var(--accent); color:var(--accent-ink); border-color:transparent; }
+  .btn[aria-pressed="true"]{ background:var(--accent); color:var(--accent-ink); border-color:transparent; }
+
+  input[type="range"]{ width:100%; height:40px; accent-color:var(--accent); margin:0; }
+  input[type="range"]:disabled{ opacity:.35; }
+
+  .swatches{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .sw{
+    width:40px; height:40px; min-height:40px; border-radius:50%; padding:0;
+    border:2px solid rgba(255,255,255,.25); position:relative; flex:0 0 auto;
+  }
+  .sw[aria-pressed="true"]{ border-color:#fff; box-shadow:0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+  .picker{
+    display:flex; align-items:center; gap:8px; font-size:13px; color:var(--sub);
+    background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:4px 10px 4px 4px;
+    min-height:44px; cursor:pointer;
+  }
+  input[type="color"]{
+    width:38px; height:36px; border:none; padding:0; background:none; cursor:pointer; border-radius:8px;
+  }
+
+  .presets{ display:flex; flex-wrap:wrap; gap:8px; }
+  .preset{
+    display:inline-flex; align-items:center; border-radius:999px; overflow:hidden;
+    background:var(--panel2); border:1px solid var(--line);
+  }
+  .preset button.apply{ padding:0 6px 0 14px; font-weight:700; font-size:14px; min-height:42px; }
+  .preset button.del{ padding:0 10px 0 2px; color:var(--sub); font-size:15px; min-height:42px; }
+  .hint{ font-size:12px; color:var(--sub); line-height:1.7; margin:10px 0 0; }
+  .dim{ opacity:.38; pointer-events:none; }
+  kbd{
+    background:var(--panel2); border:1px solid var(--line); border-bottom-width:2px;
+    border-radius:5px; padding:0 5px; font-size:11px; font-family:inherit;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage" aria-label="電光掲示板の表示">
+    <div id="rotator">
+      <div id="unlit"></div>
+      <div id="textWrap" class="dotted"><div id="textInner"></div></div>
+    </div>
+    <div class="stage-tools">
+      <button id="toolRestart" type="button" aria-label="最初から">↺ 最初から</button>
+      <button id="toolPlay" type="button" aria-label="一時停止">❚❚ 停止</button>
+      <button id="toolDisplay" class="primary" type="button">全画面表示</button>
+    </div>
+  </div>
+
+  <div id="panel">
+    <section>
+      <h2>表示する文字</h2>
+      <textarea id="text" rows="2" aria-label="表示する文字">ガットロ</textarea>
+      <p class="hint">改行すると複数行で表示します。長い文は改行するか、スクロール表示がおすすめです。</p>
+      <label class="lbl">プリセット（タップで呼び出し）</label>
+      <div class="presets" id="presets"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="addPreset" type="button">＋ 現在の表示をプリセットに追加</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>動き</h2>
+      <div class="seg" id="segMotion" role="group" aria-label="動き">
+        <button type="button" data-v="static">静止</button>
+        <button type="button" data-v="left">← 左へ流す</button>
+        <button type="button" data-v="right">右へ流す →</button>
+        <button type="button" data-v="up">↑ 上へ流す</button>
+        <button type="button" data-v="down">下へ流す ↓</button>
+      </div>
+      <div id="scrollOpts">
+        <label class="lbl" for="speed">流れる速さ <span class="val" id="speedVal"></span></label>
+        <input type="range" id="speed" min="20" max="700" step="10">
+      </div>
+    </section>
+
+    <section>
+      <h2>点滅</h2>
+      <div class="seg" id="segBlink" role="group" aria-label="点滅の有無">
+        <button type="button" data-v="off">点滅なし</button>
+        <button type="button" data-v="on">点滅する</button>
+      </div>
+      <div id="blinkOpts">
+        <label class="lbl">点滅のしかた</label>
+        <div class="seg" id="segBlinkStyle" role="group" aria-label="点滅のしかた">
+          <button type="button" data-v="hard">パッと切替</button>
+          <button type="button" data-v="fade">ふわっと明滅</button>
+          <button type="button" data-v="invert">色を反転</button>
+        </div>
+        <label class="lbl">点滅の範囲</label>
+        <div class="seg" id="segBlinkScope" role="group" aria-label="点滅の範囲">
+          <button type="button" data-v="all">全体</button>
+          <button type="button" data-v="wave">文字ごとに順番</button>
+          <button type="button" data-v="alt">1文字おき</button>
+        </div>
+        <label class="lbl" for="blinkPeriod">点滅の周期 <span class="val" id="blinkPeriodVal"></span></label>
+        <input type="range" id="blinkPeriod" min="0.2" max="3" step="0.05">
+        <label class="lbl" for="duty">点いている割合 <span class="val" id="dutyVal"></span></label>
+        <input type="range" id="duty" min="10" max="90" step="5">
+        <label class="lbl">点滅する回数</label>
+        <div class="seg" id="segBlinkCount" role="group" aria-label="点滅する回数">
+          <button type="button" data-v="0">ずっと</button>
+          <button type="button" data-v="1">1回</button>
+          <button type="button" data-v="3">3回</button>
+          <button type="button" data-v="5">5回</button>
+          <button type="button" data-v="10">10回</button>
+        </div>
+        <p class="hint">回数を決めると、点滅し終わったあとは点いたまま静止します。「最初から」で再び点滅します。</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>文字の見た目</h2>
+      <label class="lbl">書体</label>
+      <div class="seg" id="segFont" role="group" aria-label="書体">
+        <button type="button" data-v="dot" style="font-family:'DotGothic16'">ドット</button>
+        <button type="button" data-v="gothic" style="font-family:'Zen Kaku Gothic New'">ゴシック太字</button>
+        <button type="button" data-v="round" style="font-family:'M PLUS Rounded 1c'">丸ゴシック</button>
+        <button type="button" data-v="mincho" style="font-family:'Shippori Mincho B1'">明朝</button>
+      </div>
+      <label class="lbl">文字の大きさ</label>
+      <div class="seg" id="segFit" role="group" aria-label="文字の大きさ">
+        <button type="button" data-v="auto">画面に自動で合わせる</button>
+        <button type="button" data-v="manual">手動</button>
+      </div>
+      <label class="lbl" for="fontSize">大きさ <span class="val" id="fontSizeVal"></span></label>
+      <input type="range" id="fontSize" min="24" max="420" step="2">
+      <label class="lbl" for="letterSpacing">文字の間隔 <span class="val" id="letterSpacingVal"></span></label>
+      <input type="range" id="letterSpacing" min="0" max="60" step="2">
+      <label class="lbl" for="lineHeight">行の間隔 <span class="val" id="lineHeightVal"></span></label>
+      <input type="range" id="lineHeight" min="100" max="190" step="5">
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="toggleVertical" type="button" aria-pressed="false">縦書き</button>
+        <button class="btn" id="toggleMirror" type="button" aria-pressed="false">鏡像反転</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>色と光</h2>
+      <label class="lbl">文字の色</label>
+      <div class="swatches" id="ledSwatches"></div>
+      <label class="lbl">背景の色</label>
+      <div class="swatches" id="bgSwatches"></div>
+      <label class="lbl" for="glow">発光の強さ <span class="val" id="glowVal"></span></label>
+      <input type="range" id="glow" min="0" max="40" step="1">
+      <label class="lbl" for="brightness">明るさ（撮影時の露出調整に） <span class="val" id="brightnessVal"></span></label>
+      <input type="range" id="brightness" min="15" max="100" step="1">
+    </section>
+
+    <section>
+      <h2>LEDドット</h2>
+      <div class="seg" id="segDot" role="group" aria-label="LEDドット表示">
+        <button type="button" data-v="on">ドット表示</button>
+        <button type="button" data-v="off">ドットなし（ベタ文字）</button>
+      </div>
+      <div id="dotOpts">
+        <label class="lbl" for="dotGap">ドットの粗さ <span class="val" id="dotGapVal"></span></label>
+        <input type="range" id="dotGap" min="6" max="30" step="1">
+      </div>
+    </section>
+
+    <section>
+      <h2>画面</h2>
+      <label class="lbl">表示の回転（iPadの置き方に合わせて）</label>
+      <div class="seg" id="segRotate" role="group" aria-label="表示の回転">
+        <button type="button" data-v="0">0°</button>
+        <button type="button" data-v="90">90°</button>
+        <button type="button" data-v="180">180°</button>
+        <button type="button" data-v="270">270°</button>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" id="toggleWake" type="button" aria-pressed="true">スリープ防止：オン</button>
+      </div>
+      <button class="btn" id="resetAll" type="button" style="width:100%;margin-top:10px">初期状態に戻す（保存した設定・プリセットも消えます）</button>
+      <button class="btn primary" id="bigDisplay" type="button" style="width:100%;margin-top:10px;min-height:52px;font-size:16px">全画面表示にする</button>
+      <p class="hint">
+        全画面中は画面をタップすると操作ボタンが出ます。<br>
+        キーボード：<kbd>F</kbd> 全画面 ／ <kbd>B</kbd> 点滅切替 ／ <kbd>Space</kbd> 停止・再生 ／
+        <kbd>R</kbd> 最初から ／ <kbd>1</kbd>〜<kbd>9</kbd> プリセット呼び出し
+      </p>
+    </section>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var $ = function(id){ return document.getElementById(id); };
+  var stage=$("stage"), rotator=$("rotator"), unlit=$("unlit"),
+      textWrap=$("textWrap"), textInner=$("textInner");
+
+  var FONTS = {
+    dot:    "'DotGothic16','Hiragino Kaku Gothic ProN',sans-serif",
+    gothic: "'Zen Kaku Gothic New','Hiragino Kaku Gothic ProN',sans-serif",
+    round:  "'M PLUS Rounded 1c','Hiragino Maru Gothic ProN',sans-serif",
+    mincho: "'Shippori Mincho B1','Hiragino Mincho ProN',serif"
+  };
+  var LED_COLORS = ["#ffb02e","#ff2a1a","#ffd60a","#2bff62","#00e5ff","#2f7bff","#c86bff","#ff5da2","#ffffff"];
+  var BG_COLORS  = ["#050505","#0a1030","#04150a","#1c0505","#141414","#f5f2ea"];
+
+  var S = {
+    text:"ガットロ", motion:"static", speed:180,
+    blink:false, blinkStyle:"hard", blinkScope:"all",
+    blinkPeriod:0.8, duty:60, blinkCount:0,
+    font:"dot", fit:"auto", fontSize:160, letterSpacing:4, lineHeight:125,
+    vertical:false, mirror:false,
+    led:"#ffb02e", bg:"#050505", glow:16, brightness:100,
+    dot:true, dotGap:12, rotate:0, wake:true
+  };
+  var DEFAULT_S = JSON.parse(JSON.stringify(S));
+  var STORE_KEY = "gattoro-board-v1";
+  var savedState = null;
+  try { savedState = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch(e) {}
+  if (savedState && savedState.s) {
+    for (var sk in DEFAULT_S) if (sk in savedState.s) S[sk] = savedState.s[sk];
+  }
+
+  var playing = true;
+  var scrollPos = 0;      // 流れた距離(px)
+  var blinkTime = 0;      // 点滅開始からの経過(秒)
+  var fittedSize = 160;
+  var charSpans = [];
+
+  /* ---------- プリセット ---------- */
+  function snap(label){
+    return { label:label, s:JSON.parse(JSON.stringify(S)) };
+  }
+  function presetOf(label, patch){
+    var base = JSON.parse(JSON.stringify(S));
+    for (var k in patch) base[k]=patch[k];
+    return { label:label, s:base };
+  }
+  var presets = [
+    presetOf("・_・",      {text:"・_・", motion:"static", blink:false, led:"#00e5ff", font:"gothic"}),
+    presetOf("^_^",       {text:"^_^", motion:"static", blink:false, led:"#2bff62", font:"gothic"}),
+    presetOf(">_<",       {text:">_<", motion:"static", blink:true, blinkStyle:"hard", blinkPeriod:0.5, duty:60, led:"#ffd60a", font:"gothic"}),
+    presetOf("…",         {text:"…", motion:"static", blink:true, blinkStyle:"fade", blinkPeriod:1.6, duty:50, led:"#00e5ff", font:"dot"}),
+    presetOf("！",        {text:"！", motion:"static", blink:true, blinkStyle:"hard", blinkCount:3, blinkPeriod:0.45, duty:55, led:"#ffb02e", font:"gothic"}),
+    presetOf("？",        {text:"？", motion:"static", blink:true, blinkStyle:"fade", blinkPeriod:1.2, duty:50, led:"#c86bff", font:"gothic"}),
+    presetOf("考え中…",   {text:"考え中…", motion:"static", blink:true, blinkStyle:"fade", blinkScope:"wave", blinkPeriod:1.4, duty:55, led:"#00e5ff", font:"dot"}),
+    presetOf("了解",      {text:"了解しました", motion:"static", blink:false, led:"#2bff62", font:"dot"}),
+    presetOf("警告",      {text:"警告", motion:"static", blink:true, blinkStyle:"invert", blinkPeriod:0.6, duty:50, led:"#ff2a1a", bg:"#050505", font:"gothic"}),
+    presetOf("ERROR",     {text:"ERROR", motion:"static", blink:true, blinkStyle:"hard", blinkPeriod:0.4, duty:55, led:"#ff2a1a", font:"dot"})
+  ];
+  if (savedState && Array.isArray(savedState.presets)) presets = savedState.presets;
+
+  var lastSavedJson = "";
+  function saveState(){
+    try {
+      var json = JSON.stringify({ s:S, presets:presets });
+      if (json !== lastSavedJson) { localStorage.setItem(STORE_KEY, json); lastSavedJson = json; }
+    } catch(e) {}
+  }
+  setInterval(saveState, 800);
+  window.addEventListener("pagehide", saveState);
+  document.addEventListener("visibilitychange", function(){ if (document.visibilityState === "hidden") saveState(); });
+
+  function renderPresets(){
+    var box = $("presets"); box.innerHTML = "";
+    presets.forEach(function(p, i){
+      var wrap = document.createElement("span"); wrap.className = "preset";
+      var apply = document.createElement("button");
+      apply.type = "button"; apply.className = "apply"; apply.textContent = p.label;
+      apply.setAttribute("aria-label", "プリセット「" + p.label + "」を呼び出す");
+      apply.addEventListener("click", function(){ applyPreset(i); });
+      var del = document.createElement("button");
+      del.type = "button"; del.className = "del"; del.textContent = "×";
+      del.setAttribute("aria-label", "プリセット「" + p.label + "」を削除");
+      del.addEventListener("click", function(){ presets.splice(i,1); renderPresets(); });
+      wrap.appendChild(apply); wrap.appendChild(del); box.appendChild(wrap);
+    });
+  }
+  function applyPreset(i){
+    if (!presets[i]) return;
+    var keepWake = S.wake;
+    S = JSON.parse(JSON.stringify(presets[i].s));
+    S.wake = keepWake;
+    restart(); syncUI(); refresh();
+  }
+  $("addPreset").addEventListener("click", function(){
+    var label = (S.text || "").split("\n")[0].trim() || "（無題）";
+    if (label.length > 12) label = label.slice(0,12) + "…";
+    presets.push(snap(label));
+    renderPresets();
+  });
+
+  /* ---------- 文字の構築 ---------- */
+  function buildText(){
+    textInner.innerHTML = "";
+    charSpans = [];
+    var chars = Array.from(S.text || " ");
+    chars.forEach(function(c){
+      if (c === "\n"){ textInner.appendChild(document.createElement("br")); return; }
+      var sp = document.createElement("span");
+      sp.className = "ch";
+      sp.textContent = (c === " ") ? " " : c;
+      textInner.appendChild(sp);
+      charSpans.push(sp);
+    });
+    textInner.classList.toggle("nowrap", S.motion === "left" || S.motion === "right");
+    textInner.classList.toggle("vertical", S.vertical);
+  }
+
+  /* ---------- レイアウト ---------- */
+  function layoutRotator(){
+    var w = stage.clientWidth, h = stage.clientHeight;
+    var swapped = (S.rotate === 90 || S.rotate === 270);
+    rotator.style.width  = (swapped ? h : w) + "px";
+    rotator.style.height = (swapped ? w : h) + "px";
+    rotator.style.transform =
+      "translate(-50%,-50%) rotate(" + S.rotate + "deg)" + (S.mirror ? " scaleX(-1)" : "");
+  }
+
+  function measure(){
+    return { w: textInner.scrollWidth, h: textInner.scrollHeight };
+  }
+  function fitFont(){
+    if (S.fit === "manual"){ fittedSize = S.fontSize; applyFontSize(); return; }
+    var W = rotator.clientWidth, H = rotator.clientHeight;
+    if (!W || !H) return;
+    var horizScroll = (S.motion === "left" || S.motion === "right");
+    var vertScroll  = (S.motion === "up"   || S.motion === "down");
+    // 測定中は折り返しを止め、本来の幅・高さで測る
+    // （折り返したままだと幅が常に収まってしまい、際限なく大きくなる）
+    var hadNowrap = textInner.classList.contains("nowrap");
+    if (!S.vertical) textInner.classList.add("nowrap");
+    else textInner.style.maxHeight = "none";
+    var lo = 10, hi = 900, mid, m;
+    for (var i = 0; i < 22; i++){
+      mid = (lo + hi) / 2;
+      textInner.style.fontSize = mid + "px";
+      m = measure();
+      var okW = horizScroll ? true : (m.w <= W * 0.96);
+      var okH = vertScroll  ? true : (m.h <= H * 0.92);
+      if (okW && okH) lo = mid; else hi = mid;
+    }
+    if (!hadNowrap && !horizScroll) textInner.classList.remove("nowrap");
+    textInner.style.maxHeight = "";
+    fittedSize = Math.max(10, Math.floor(lo));
+    applyFontSize();
+  }
+  function applyFontSize(){ textInner.style.fontSize = fittedSize + "px"; }
+
+  /* ---------- 見た目の反映 ---------- */
+  function refresh(){
+    layoutRotator();
+    buildText();
+    textInner.style.fontFamily = FONTS[S.font];
+    textInner.style.letterSpacing = (S.letterSpacing / 100) + "em";
+    textInner.style.lineHeight = (S.lineHeight / 100);
+    document.documentElement.style.setProperty("--led", S.led);
+    document.documentElement.style.setProperty("--board", S.bg);
+    document.documentElement.style.setProperty("--dot-gap", S.dotGap + "px");
+    document.documentElement.style.setProperty("--dot-r", (S.dotGap * 0.35) + "px");
+    textWrap.classList.toggle("dotted", S.dot);
+    unlit.style.display = S.dot ? "" : "none";
+    var g = S.glow;
+    textInner.style.textShadow = g > 0
+      ? "0 0 " + (g*0.35) + "px " + S.led + ", 0 0 " + g + "px " + S.led + ", 0 0 " + (g*2.2) + "px " + S.led
+      : "none";
+    fitFont();
+  }
+
+  /* ---------- アニメーション ---------- */
+  function blinkState(offset){
+    // 戻り値: 0..1 の明るさ係数、反転時は -1
+    if (!S.blink) return 1;
+    var t = blinkTime + (offset || 0);
+    var cycle = Math.floor(t / S.blinkPeriod);
+    if (S.blinkCount > 0 && cycle >= S.blinkCount) return 1;
+    var phase = (t % S.blinkPeriod) / S.blinkPeriod;
+    var duty = S.duty / 100;
+    if (S.blinkStyle === "fade"){
+      // 点灯割合を中心に滑らかに明滅
+      var x = Math.cos(phase * Math.PI * 2);
+      var v = 0.5 + 0.5 * x;
+      return Math.pow(v, 1.4) * 0.96 + 0.04;
+    }
+    var on = phase < duty;
+    if (S.blinkStyle === "invert") return on ? -1 : 1;
+    return on ? 1 : 0;
+  }
+
+  var lastTs = null;
+  function frame(ts){
+    requestAnimationFrame(frame);
+    if (lastTs === null) lastTs = ts;
+    var dt = Math.min(0.1, (ts - lastTs) / 1000);
+    lastTs = ts;
+    if (playing){
+      scrollPos += S.speed * dt;
+      blinkTime += dt;
+    }
+
+    var W = rotator.clientWidth, H = rotator.clientHeight;
+    var m = measure();
+    var x = 0, y = 0;
+    if (S.motion === "left" || S.motion === "right"){
+      var loopW = W + m.w;
+      var p = loopW > 0 ? (scrollPos % loopW) : 0;
+      var start = (W + m.w) / 2;
+      x = (S.motion === "left") ? (start - p) : (-start + p);
+    } else if (S.motion === "up" || S.motion === "down"){
+      var loopH = H + m.h;
+      var q = loopH > 0 ? (scrollPos % loopH) : 0;
+      var startY = (H + m.h) / 2;
+      y = (S.motion === "up") ? (startY - q) : (-startY + q);
+    }
+    textInner.style.transform = "translate(" + x + "px," + y + "px)";
+
+    var bright = S.brightness / 100;
+    var whole = blinkState(0);
+    var inverted = (whole === -1);
+    if (inverted){
+      stage.style.background = S.led;
+      textInner.style.color = S.bg;
+      textInner.style.textShadow = "none";
+      unlit.style.opacity = "0";
+    } else {
+      stage.style.background = "";
+      textInner.style.color = "";
+      unlit.style.opacity = "";
+      if (S.glow > 0 && !textInner.style.textShadow)
+        refreshGlowOnly();
+    }
+    if (S.blink && S.blinkScope !== "all" && S.blinkStyle !== "invert"){
+      textInner.style.opacity = bright;
+      charSpans.forEach(function(sp, i){
+        var off = (S.blinkScope === "wave")
+          ? i * S.blinkPeriod * 0.14
+          : (i % 2) * S.blinkPeriod * 0.5;
+        sp.style.opacity = blinkState(off);
+      });
+    } else {
+      textInner.style.opacity = bright * (inverted ? 1 : Math.max(0, whole));
+      charSpans.forEach(function(sp){ if (sp.style.opacity) sp.style.opacity = ""; });
+    }
+  }
+  function refreshGlowOnly(){
+    var g = S.glow;
+    textInner.style.textShadow = g > 0
+      ? "0 0 " + (g*0.35) + "px " + S.led + ", 0 0 " + g + "px " + S.led + ", 0 0 " + (g*2.2) + "px " + S.led
+      : "none";
+  }
+  // 反転解除時に発光を戻すため、textShadow を空にしておく
+  setInterval(function(){
+    if (stage.style.background === "" && textInner.style.textShadow === "none" && S.glow > 0
+        && !(S.blink && S.blinkStyle === "invert" && blinkState(0) === -1)){
+      refreshGlowOnly();
+    }
+  }, 120);
+
+  function restart(){ scrollPos = 0; blinkTime = 0; }
+  function setPlaying(v){
+    playing = v;
+    $("toolPlay").textContent = playing ? "❚❚ 停止" : "▶ 再生";
+    $("toolPlay").setAttribute("aria-label", playing ? "一時停止" : "再生");
+  }
+
+  /* ---------- UI 同期 ---------- */
+  function segSync(id, value){
+    var seg = $(id);
+    Array.prototype.forEach.call(seg.querySelectorAll("button"), function(b){
+      b.setAttribute("aria-pressed", String(b.dataset.v) === String(value) ? "true" : "false");
+    });
+  }
+  function swatchSync(id, value){
+    var box = $(id);
+    Array.prototype.forEach.call(box.querySelectorAll(".sw"), function(b){
+      b.setAttribute("aria-pressed", b.dataset.c.toLowerCase() === String(value).toLowerCase() ? "true" : "false");
+    });
+  }
+  function syncUI(){
+    $("text").value = S.text;
+    segSync("segMotion", S.motion);
+    $("speed").value = S.speed;
+    $("speedVal").textContent = S.speed + " px/秒";
+    $("scrollOpts").classList.toggle("dim", S.motion === "static");
+
+    segSync("segBlink", S.blink ? "on" : "off");
+    segSync("segBlinkStyle", S.blinkStyle);
+    segSync("segBlinkScope", S.blinkScope);
+    segSync("segBlinkCount", S.blinkCount);
+    $("blinkPeriod").value = S.blinkPeriod;
+    $("blinkPeriodVal").textContent = Number(S.blinkPeriod).toFixed(2) + " 秒";
+    $("duty").value = S.duty;
+    $("dutyVal").textContent = S.duty + " %";
+    $("blinkOpts").classList.toggle("dim", !S.blink);
+    // 反転時は範囲指定が効かないので薄くする
+    $("segBlinkScope").classList.toggle("dim", S.blinkStyle === "invert");
+    $("duty").disabled = (S.blinkStyle === "fade");
+
+    segSync("segFont", S.font);
+    segSync("segFit", S.fit);
+    $("fontSize").value = S.fontSize;
+    $("fontSize").disabled = (S.fit === "auto");
+    $("fontSizeVal").textContent = (S.fit === "auto" ? "自動（" + fittedSize + "px）" : S.fontSize + " px");
+    $("letterSpacing").value = S.letterSpacing;
+    $("letterSpacingVal").textContent = (S.letterSpacing / 100).toFixed(2) + " em";
+    $("lineHeight").value = S.lineHeight;
+    $("lineHeightVal").textContent = (S.lineHeight / 100).toFixed(2);
+    $("toggleVertical").setAttribute("aria-pressed", String(S.vertical));
+    $("toggleMirror").setAttribute("aria-pressed", String(S.mirror));
+
+    swatchSync("ledSwatches", S.led);
+    swatchSync("bgSwatches", S.bg);
+    var lp = $("ledPicker"), bp = $("bgPicker");
+    if (lp) lp.value = S.led;
+    if (bp) bp.value = S.bg;
+    $("glow").value = S.glow;
+    $("glowVal").textContent = S.glow;
+    $("brightness").value = S.brightness;
+    $("brightnessVal").textContent = S.brightness + " %";
+
+    segSync("segDot", S.dot ? "on" : "off");
+    $("dotGap").value = S.dotGap;
+    $("dotGapVal").textContent = S.dotGap + " px";
+    $("dotOpts").classList.toggle("dim", !S.dot);
+
+    segSync("segRotate", S.rotate);
+    $("toggleWake").setAttribute("aria-pressed", String(S.wake));
+    $("toggleWake").textContent = "スリープ防止：" + (S.wake ? "オン" : "オフ");
+  }
+
+  function update(){ refresh(); syncUI(); }
+
+  /* ---------- コントロール配線 ---------- */
+  function wireSeg(id, fn){
+    $(id).addEventListener("click", function(e){
+      var b = e.target.closest("button"); if (!b) return;
+      fn(b.dataset.v);
+    });
+  }
+  $("text").addEventListener("input", function(){ S.text = this.value; refresh(); });
+  wireSeg("segMotion", function(v){ S.motion = v; restart(); update(); });
+  $("speed").addEventListener("input", function(){ S.speed = +this.value; syncUI(); });
+
+  wireSeg("segBlink", function(v){ S.blink = (v === "on"); blinkTime = 0; update(); });
+  wireSeg("segBlinkStyle", function(v){ S.blinkStyle = v; blinkTime = 0; update(); });
+  wireSeg("segBlinkScope", function(v){ S.blinkScope = v; blinkTime = 0; update(); });
+  wireSeg("segBlinkCount", function(v){ S.blinkCount = +v; blinkTime = 0; update(); });
+  $("blinkPeriod").addEventListener("input", function(){ S.blinkPeriod = +this.value; syncUI(); });
+  $("duty").addEventListener("input", function(){ S.duty = +this.value; syncUI(); });
+
+  wireSeg("segFont", function(v){ S.font = v; update(); });
+  wireSeg("segFit", function(v){ S.fit = v; update(); });
+  $("fontSize").addEventListener("input", function(){ S.fontSize = +this.value; refresh(); syncUI(); });
+  $("letterSpacing").addEventListener("input", function(){ S.letterSpacing = +this.value; refresh(); syncUI(); });
+  $("lineHeight").addEventListener("input", function(){ S.lineHeight = +this.value; refresh(); syncUI(); });
+  $("toggleVertical").addEventListener("click", function(){ S.vertical = !S.vertical; update(); });
+  $("toggleMirror").addEventListener("click", function(){ S.mirror = !S.mirror; update(); });
+
+  function buildSwatches(boxId, colors, pickerId, key){
+    var box = $(boxId);
+    colors.forEach(function(c){
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "sw"; b.dataset.c = c;
+      b.style.background = c;
+      b.setAttribute("aria-label", "色 " + c);
+      b.addEventListener("click", function(){ S[key] = c; update(); });
+      box.appendChild(b);
+    });
+    var lab = document.createElement("label");
+    lab.className = "picker";
+    var inp = document.createElement("input");
+    inp.type = "color"; inp.id = pickerId; inp.value = S[key];
+    inp.setAttribute("aria-label", "自由に色を選ぶ");
+    inp.addEventListener("input", function(){ S[key] = this.value; refresh(); swatchSync(boxId, S[key]); });
+    lab.appendChild(inp);
+    lab.appendChild(document.createTextNode("自由に選ぶ"));
+    box.appendChild(lab);
+  }
+  buildSwatches("ledSwatches", LED_COLORS, "ledPicker", "led");
+  buildSwatches("bgSwatches", BG_COLORS, "bgPicker", "bg");
+
+  $("glow").addEventListener("input", function(){ S.glow = +this.value; refresh(); syncUI(); });
+  $("brightness").addEventListener("input", function(){ S.brightness = +this.value; syncUI(); });
+
+  wireSeg("segDot", function(v){ S.dot = (v === "on"); update(); });
+  $("dotGap").addEventListener("input", function(){ S.dotGap = +this.value; refresh(); syncUI(); });
+
+  wireSeg("segRotate", function(v){ S.rotate = +v; update(); });
+  $("toggleWake").addEventListener("click", function(){
+    S.wake = !S.wake; syncUI(); applyWakeLock();
+  });
+
+  $("toolRestart").addEventListener("click", function(){ restart(); setPlaying(true); });
+  $("toolPlay").addEventListener("click", function(){ setPlaying(!playing); });
+
+  /* ---------- 全画面表示 ---------- */
+  var toolsTimer = null;
+  function showTools(){
+    document.body.classList.add("show-tools");
+    clearTimeout(toolsTimer);
+    toolsTimer = setTimeout(function(){ document.body.classList.remove("show-tools"); }, 2600);
+  }
+  function enterDisplay(){
+    document.body.classList.add("display-mode");
+    $("toolDisplay").textContent = "設定に戻る";
+    if (stage.requestFullscreen){
+      var p = stage.requestFullscreen();
+      if (p && p.catch) p.catch(function(){});
+    }
+    applyWakeLock();
+    requestAnimationFrame(function(){ refresh(); syncUI(); showTools(); });
+  }
+  function exitDisplay(){
+    document.body.classList.remove("display-mode", "show-tools");
+    $("toolDisplay").textContent = "全画面表示";
+    if (document.fullscreenElement && document.exitFullscreen){
+      var p = document.exitFullscreen();
+      if (p && p.catch) p.catch(function(){});
+    }
+    requestAnimationFrame(function(){ refresh(); syncUI(); });
+  }
+  function toggleDisplay(){
+    if (document.body.classList.contains("display-mode")) exitDisplay();
+    else enterDisplay();
+  }
+  $("toolDisplay").addEventListener("click", function(e){ e.stopPropagation(); toggleDisplay(); });
+  $("bigDisplay").addEventListener("click", enterDisplay);
+  stage.addEventListener("click", function(){
+    if (document.body.classList.contains("display-mode")) showTools();
+  });
+  document.addEventListener("fullscreenchange", function(){
+    if (!document.fullscreenElement && document.body.classList.contains("display-mode")){
+      // ブラウザ側で全画面が解除されたら設定画面へ戻す
+      document.body.classList.remove("display-mode", "show-tools");
+      $("toolDisplay").textContent = "全画面表示";
+      requestAnimationFrame(function(){ refresh(); syncUI(); });
+    }
+  });
+
+  /* ---------- スリープ防止 ---------- */
+  var wakeLock = null;
+  function applyWakeLock(){
+    if (!("wakeLock" in navigator)) return;
+    if (S.wake && !wakeLock){
+      navigator.wakeLock.request("screen").then(function(lock){
+        wakeLock = lock;
+        lock.addEventListener("release", function(){ wakeLock = null; });
+      }).catch(function(){});
+    } else if (!S.wake && wakeLock){
+      wakeLock.release().catch(function(){});
+      wakeLock = null;
+    }
+  }
+  document.addEventListener("visibilitychange", function(){
+    if (document.visibilityState === "visible") applyWakeLock();
+  });
+
+  $("resetAll").addEventListener("click", function(){
+    if (!confirm("初期状態に戻しますか？保存した設定とプリセットも消えます。")) return;
+    try { localStorage.removeItem(STORE_KEY); } catch(e) {}
+    lastSavedJson = JSON.stringify({ s:S, presets:presets });
+    location.reload();
+  });
+
+  /* ---------- キーボード ---------- */
+  document.addEventListener("keydown", function(e){
+    var t = e.target;
+    if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT")) return;
+    var k = e.key.toLowerCase();
+    if (k === "f"){ toggleDisplay(); }
+    else if (k === "b"){ S.blink = !S.blink; blinkTime = 0; update(); }
+    else if (k === "r"){ restart(); setPlaying(true); }
+    else if (k === " "){ e.preventDefault(); setPlaying(!playing); }
+    else if (/^[1-9]$/.test(k)){ applyPreset(+k - 1); }
+    else if (k === "escape" && document.body.classList.contains("display-mode")){ exitDisplay(); }
+  });
+
+  /* ---------- リサイズ ---------- */
+  var resizeQueued = false;
+  function onResize(){
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(function(){ resizeQueued = false; refresh(); syncUI(); });
+  }
+  window.addEventListener("resize", onResize);
+  if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function(){ refresh(); syncUI(); });
+
+  renderPresets();
+  refresh();
+  syncUI();
+  setPlaying(true);
+  applyWakeLock();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
